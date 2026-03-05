@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Housing Monitor</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #ffffff;
+      --text: #1b2b34;
+      --muted: #61717d;
+      --accent: #0f766e;
+      --accent-soft: #d1fae5;
+      --border: #d9e2ec;
+      --warning: #ea580c;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", "Avenir Next", "Segoe UI", sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at top right, #e6fffa, var(--bg) 45%);
+    }
+
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    h1 { margin: 0; font-size: 28px; }
+    .meta { color: var(--muted); font-size: 14px; }
+
+    .filters {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+
+    input, select, button {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 14px;
+      background: #fff;
+    }
+
+    button {
+      background: var(--accent);
+      color: white;
+      border: none;
+      cursor: pointer;
+    }
+
+    .grid {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .price {
+      font-weight: 700;
+      background: var(--accent-soft);
+      color: #065f46;
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 13px;
+    }
+
+    .new-badge {
+      background: #fff7ed;
+      color: var(--warning);
+      border: 1px solid #fed7aa;
+      border-radius: 8px;
+      padding: 3px 8px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .muted { color: var(--muted); font-size: 13px; }
+
+    .amenities {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .chip {
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .actions a {
+      display: inline-block;
+      text-decoration: none;
+      background: #0f172a;
+      color: #fff;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+
+    .empty {
+      margin-top: 24px;
+      color: var(--muted);
+      text-align: center;
+      font-size: 15px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>Facebook Housing Monitor</h1>
+        <div class="meta" id="status">Loading scan status...</div>
+      </div>
+      <div class="meta">Auto-refresh: every 5 minutes</div>
+    </div>
+
+    <div class="filters">
+      <input id="minPrice" type="number" placeholder="Min price" />
+      <input id="maxPrice" type="number" placeholder="Max price" />
+      <input id="bedrooms" type="number" placeholder="Bedrooms" />
+      <select id="listingType">
+        <option value="all">All types</option>
+        <option value="rent">Rent</option>
+        <option value="sublet">Sublet</option>
+        <option value="roommate">Roommate</option>
+        <option value="sale">Sale</option>
+      </select>
+      <select id="sort">
+        <option value="newest">Newest</option>
+        <option value="price_asc">Price low → high</option>
+        <option value="confidence_desc">Confidence high → low</option>
+      </select>
+      <button id="refreshBtn" type="button">Apply</button>
+    </div>
+
+    <div class="grid" id="listings"></div>
+    <div class="empty" id="empty" style="display:none">No listings match current filters.</div>
+  </div>
+
+  <script>
+    const listingsNode = document.getElementById('listings');
+    const emptyNode = document.getElementById('empty');
+    const statusNode = document.getElementById('status');
+
+    function qs(id) {
+      return document.getElementById(id).value;
+    }
+
+    function formatDate(value) {
+      if (!value) return 'Unknown time';
+      const d = new Date(value.replace(' ', 'T') + 'Z');
+      if (Number.isNaN(d.getTime())) return value;
+      return d.toLocaleString();
+    }
+
+    async function fetchStatus() {
+      const response = await fetch('/api/status');
+      const data = await response.json();
+      if (!data.last_scan) {
+        statusNode.textContent = 'No scan has run yet.';
+        return;
+      }
+      const s = data.last_scan;
+      statusNode.textContent = `Last scan: ${formatDate(s.finished_at)} | Seen: ${s.posts_seen} | Saved: ${s.inserted_count} | Parse errors: ${s.parse_errors}`;
+    }
+
+    function renderListings(items) {
+      listingsNode.innerHTML = '';
+      emptyNode.style.display = items.length ? 'none' : 'block';
+
+      for (const item of items) {
+        const amenities = (item.amenities || []).slice(0, 6).map(a => `<span class="chip">${a}</span>`).join('');
+        const newBadge = item.is_new ? '<span class="new-badge">New</span>' : '';
+
+        const card = document.createElement('article');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="row">
+            <span class="price">${item.price || 'Price not listed'}</span>
+            ${newBadge}
+          </div>
+          <div><strong>${item.location || 'Location unknown'}</strong></div>
+          <div class="muted">${item.listing_type || 'unknown'} • ${item.bedrooms ?? '?'} bed / ${item.bathrooms ?? '?'} bath</div>
+          <div>${item.post_summary || ''}</div>
+          <div class="amenities">${amenities}</div>
+          <div class="muted">Confidence: ${(Number(item.confidence || 0) * 100).toFixed(0)}% • ${formatDate(item.scraped_at)}</div>
+          <div class="actions"><a href="${item.post_url}" target="_blank" rel="noreferrer">Open Facebook Post</a></div>
+        `;
+        listingsNode.appendChild(card);
+      }
+    }
+
+    async function fetchListings() {
+      const params = new URLSearchParams();
+      const minPrice = qs('minPrice');
+      const maxPrice = qs('maxPrice');
+      const bedrooms = qs('bedrooms');
+      const listingType = qs('listingType');
+      const sort = qs('sort');
+
+      if (minPrice) params.set('min_price', minPrice);
+      if (maxPrice) params.set('max_price', maxPrice);
+      if (bedrooms) params.set('bedrooms', bedrooms);
+      if (listingType) params.set('listing_type', listingType);
+      if (sort) params.set('sort', sort);
+
+      const response = await fetch('/api/listings?' + params.toString());
+      const data = await response.json();
+      renderListings(data);
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([fetchListings(), fetchStatus()]);
+      } catch (err) {
+        statusNode.textContent = 'Error loading data. Check server logs.';
+      }
+    }
+
+    document.getElementById('refreshBtn').addEventListener('click', refreshAll);
+    refreshAll();
+    setInterval(refreshAll, 5 * 60 * 1000);
+  </script>
+</body>
+</html>
